@@ -1,0 +1,6 @@
+
+
+struct EndPoint {
+    int socketFd;
+    
+}
