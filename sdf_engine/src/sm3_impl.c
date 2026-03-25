@@ -7,9 +7,9 @@
  *   → retrieved with EVP_MD_CTX_md_data(ctx)
  */
 #include <string.h>
-#include <openssl/evp.h>
+#include "ossl_shim.h"  /* OpenSSL function pointer table + call-through macros */
 #include "engine_ctx.h"
-#include "sdf_stub.h"
+#include "sdf_api.h"    /* SDF_* macros → calls through g_sdf function pointers */
 
 extern void *g_device_handle;   /* defined in engine_main.c */
 

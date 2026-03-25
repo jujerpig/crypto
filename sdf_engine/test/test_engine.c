@@ -57,7 +57,7 @@ static void print_hex(const char *label, const unsigned char *buf, size_t len)
 
 static ENGINE *g_engine = NULL;
 
-static ENGINE *load_engine(const char *so_path)
+static ENGINE *load_engine(const char *so_path, const char *sdf_lib_path)
 {
     ENGINE_load_dynamic();
     ENGINE *e = ENGINE_by_id("dynamic");
@@ -71,6 +71,11 @@ static ENGINE *load_engine(const char *so_path)
     }
     if (!ENGINE_ctrl_cmd_string(e, "LOAD", NULL, 0)) {
         fprintf(stderr, "LOAD failed\n"); goto err;
+    }
+    /* After LOAD, e is the sdf engine.  Tell it where the SDF library is
+     * before ENGINE_init() tries to call SDF_OpenDevice(). */
+    if (!ENGINE_ctrl_cmd_string(e, "SDF_LIB_PATH", sdf_lib_path, 0)) {
+        fprintf(stderr, "SDF_LIB_PATH failed\n"); goto err;
     }
     if (!ENGINE_init(e)) {
         fprintf(stderr, "ENGINE_init failed\n"); goto err;
@@ -641,16 +646,18 @@ static void test_sm4_gcm_stub_xor(void)
 
 int main(int argc, char *argv[])
 {
-    const char *so_path = (argc > 1) ? argv[1] : "./sdf_engine.so";
+    const char *so_path      = (argc > 1) ? argv[1] : "./sdf_engine.so";
+    const char *sdf_lib_path = (argc > 2) ? argv[2] : "./libsdf_stub.so";
 
     printf("=== SDF Engine Test Suite ===\n");
-    printf("Loading engine: %s\n\n", so_path);
+    printf("Loading engine:     %s\n", so_path);
+    printf("Loading SDF stub:   %s\n\n", sdf_lib_path);
 
     /* suppress stub stderr noise when running tests */
     /* (remove these two lines if you want to see SDF stub traces) */
     freopen("/dev/null", "w", stderr);
 
-    g_engine = load_engine(so_path);
+    g_engine = load_engine(so_path, sdf_lib_path);
     if (!g_engine) {
         /* stderr was redirected, reopen for the error message */
         freopen("/dev/tty", "w", stderr);

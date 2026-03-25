@@ -6,12 +6,24 @@
  *   - SM4-ECB      (NID_sm4_ecb)
  *   - SM4-CBC      (NID_sm4_cbc)
  *   - SM4-GCM      (custom NID, OID 1.2.156.10197.1.104.8)
+ *
+ * Dynamic loading:
+ *   - OpenSSL symbols: resolved from the loading process at runtime
+ *     (no hard link to libcrypto; engine is always loaded by an OpenSSL
+ *     process, so libcrypto symbols are already present).
+ *   - SDF symbols: loaded via dlopen/dlsym when the user sends the
+ *     SDF_LIB_PATH ctrl command before ENGINE_init().
+ *
+ * Typical initialisation sequence:
+ *   ENGINE_ctrl_cmd_string(e, "SO_PATH",     engine_so_path, 0);
+ *   ENGINE_ctrl_cmd_string(e, "ID",          "sdf",          0);
+ *   ENGINE_ctrl_cmd_string(e, "LOAD",        NULL,           0);
+ *   ENGINE_ctrl_cmd_string(e, "SDF_LIB_PATH", sdf_lib_path,  0);
+ *   ENGINE_init(e);
  */
 #include <string.h>
-#include <openssl/engine.h>
-#include <openssl/evp.h>
-#include <openssl/objects.h>
-#include "sdf_stub.h"
+#include "ossl_shim.h"  /* OpenSSL function pointer table + call-through macros */
+#include "sdf_api.h"    /* SDF function pointer table + SDF_* macros */
 
 /* ---- global device handle ---- */
 void *g_device_handle = NULL;
@@ -99,6 +111,11 @@ static int sdf_ciphers(ENGINE *e, const EVP_CIPHER **cipher,
 static int sdf_engine_init(ENGINE *e)
 {
     (void)e;
+    if (!g_sdf.handle) {
+        fprintf(stderr, "[sdf_engine] SDF library not loaded; "
+                        "send SDF_LIB_PATH ctrl before ENGINE_init()\n");
+        return 0;
+    }
     return (SDF_OpenDevice(&g_device_handle) == SDR_OK) ? 1 : 0;
 }
 
@@ -119,7 +136,36 @@ static int sdf_engine_destroy(ENGINE *e)
     EVP_CIPHER_meth_free(s_sm4_ecb); s_sm4_ecb = NULL;
     EVP_CIPHER_meth_free(s_sm4_cbc); s_sm4_cbc = NULL;
     EVP_CIPHER_meth_free(s_sm4_gcm); s_sm4_gcm = NULL;
+    sdf_unload();
     return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* ctrl – SDF_LIB_PATH command                                         */
+/* ------------------------------------------------------------------ */
+
+#define SDF_CMD_LIB_PATH   ENGINE_CMD_BASE
+
+static const ENGINE_CMD_DEFN sdf_cmd_defns[] = {
+    {
+        SDF_CMD_LIB_PATH,
+        "SDF_LIB_PATH",
+        "Path to the SDF shared library (dlopen'd at runtime)",
+        ENGINE_CMD_FLAG_STRING
+    },
+    { 0, NULL, NULL, 0 }   /* sentinel */
+};
+
+static int sdf_engine_ctrl(ENGINE *e, int cmd, long i,
+                            void *p, void (*f)(void))
+{
+    (void)e; (void)i; (void)f;
+    switch (cmd) {
+    case SDF_CMD_LIB_PATH:
+        return sdf_load((const char *)p);
+    default:
+        return 0;
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -153,7 +199,9 @@ static int sdf_bind(ENGINE *e, const char *id)
         !ENGINE_set_finish_function(e,  sdf_engine_finish)    ||
         !ENGINE_set_destroy_function(e, sdf_engine_destroy)   ||
         !ENGINE_set_digests(e,  sdf_digests)                  ||
-        !ENGINE_set_ciphers(e,  sdf_ciphers))
+        !ENGINE_set_ciphers(e,  sdf_ciphers)                  ||
+        !ENGINE_set_ctrl_function(e, sdf_engine_ctrl)         ||
+        !ENGINE_set_cmd_defns(e, sdf_cmd_defns))
         goto err;
 
     return 1;
